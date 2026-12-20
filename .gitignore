@@ -1,0 +1,16 @@
+.android-sdk/
+android-app/local.properties
+android-app/.gradle/
+android-app/.kotlin/
+android-app/build/
+android-app/app/build/
+*.apk
+backend/.aws-sam/
+__pycache__/
+*.pyc
+.env
+*.log
+Presentation/
+presentation/
+*.mp4
+*.srt

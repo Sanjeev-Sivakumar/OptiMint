@@ -1,0 +1,272 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  OptiMint Phase 1 Backend (SANDBOX / SIMULATED).
+  Zero-cost serverless architecture using API Gateway HTTP API, Lambda (Python 3.12 arm64),
+  DynamoDB PAY_PER_REQUEST, and SNS. No KMS, EC2, RDS, NAT Gateway, OpenSearch, or provisioned capacity.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - arm64
+    MemorySize: 256
+    Timeout: 15
+    CodeUri: src/
+    Environment:
+      Variables:
+        VOUCHERS_TABLE: !Ref OptiMintVouchersTable
+        SPENT_NONCES_TABLE: !Ref OptiMintSpentNoncesTable
+        BILLS_SWEEPS_TABLE: !Ref OptiMintBillsAndSweepsTable
+        ALERTS_TOPIC_ARN: !Ref OptiMintAlertsTopic
+        OPTIMINT_SANDBOX_MODE: "true"
+        OPTIMINT_SANDBOX_LABEL: "SANDBOX / SIMULATED"
+
+Resources:
+  OptiMintHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - X-Amz-Date
+          - X-Api-Key
+
+  OptiMintVouchersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: OptiMintVouchers
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: voucher_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: voucher_id
+          KeyType: HASH
+
+  OptiMintSpentNoncesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: OptiMintSpentNonces
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: nonce_hash
+          AttributeType: S
+      KeySchema:
+        - AttributeName: nonce_hash
+          KeyType: HASH
+
+  OptiMintBillsAndSweepsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: OptiMintBillsAndSweeps
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: item_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: item_id
+          KeyType: HASH
+
+  OptiMintAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: OptiMintAlertsTopic
+
+  MintLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/optimint-backend-mint
+      RetentionInDays: 7
+
+  MintFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.mint.lambda_handler
+      LoggingConfig:
+        LogGroup: !Ref MintLogGroup
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OptiMintVouchersTable
+      Events:
+        MintRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OptiMintHttpApi
+            Path: /mint
+            Method: POST
+
+  BillsCreateLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/optimint-backend-bills-create
+      RetentionInDays: 7
+
+  BillsCreateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.bills_create.lambda_handler
+      LoggingConfig:
+        LogGroup: !Ref BillsCreateLogGroup
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OptiMintBillsAndSweepsTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt OptiMintAlertsTopic.TopicName
+      Events:
+        BillsCreateRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OptiMintHttpApi
+            Path: /bills/create
+            Method: POST
+
+  ReconcileLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/optimint-backend-reconcile
+      RetentionInDays: 7
+
+  ReconcileFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.reconcile.lambda_handler
+      LoggingConfig:
+        LogGroup: !Ref ReconcileLogGroup
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OptiMintVouchersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OptiMintSpentNoncesTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt OptiMintAlertsTopic.TopicName
+      Events:
+        ReconcileRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OptiMintHttpApi
+            Path: /reconcile
+            Method: POST
+
+  StateLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/optimint-backend-state
+      RetentionInDays: 7
+
+  StateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.state.lambda_handler
+      LoggingConfig:
+        LogGroup: !Ref StateLogGroup
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OptiMintVouchersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OptiMintSpentNoncesTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OptiMintBillsAndSweepsTable
+      Events:
+        StateRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OptiMintHttpApi
+            Path: /state
+            Method: GET
+
+  BillsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/optimint-backend-bills-pay
+      RetentionInDays: 7
+
+  BillsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.bills.lambda_handler
+      LoggingConfig:
+        LogGroup: !Ref BillsLogGroup
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OptiMintBillsAndSweepsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OptiMintVouchersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OptiMintSpentNoncesTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt OptiMintAlertsTopic.TopicName
+      Events:
+        BillsPayRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OptiMintHttpApi
+            Path: /bills/pay
+            Method: POST
+
+  SweepLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/optimint-backend-sweep
+      RetentionInDays: 7
+
+  SweepFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.sweep.lambda_handler
+      LoggingConfig:
+        LogGroup: !Ref SweepLogGroup
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OptiMintBillsAndSweepsTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt OptiMintAlertsTopic.TopicName
+      Events:
+        SweepConsentRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OptiMintHttpApi
+            Path: /sweep/consent
+            Method: POST
+
+Outputs:
+  ApiEndpoint:
+    Description: HTTP API base URL for OptiMint Phase 1 sandbox
+    Value: !Sub "https://${OptiMintHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  AlertsTopicArn:
+    Description: SNS Topic ARN for due-bill alerts and reconciliation summaries
+    Value: !Ref OptiMintAlertsTopic
+  VouchersTableName:
+    Description: DynamoDB table for minted atomic Merkle vouchers
+    Value: !Ref OptiMintVouchersTable
+  SpentNoncesTableName:
+    Description: DynamoDB table for spent nonce replay protection
+    Value: !Ref OptiMintSpentNoncesTable
+  BillsAndSweepsTableName:
+    Description: DynamoDB table for due bills and simulated idle sweeps
+    Value: !Ref OptiMintBillsAndSweepsTable
+  MintFunctionName:
+    Description: Deployed Mint Lambda function name
+    Value: !Ref MintFunction
+  BillsCreateFunctionName:
+    Description: Deployed BillsCreate Lambda function name
+    Value: !Ref BillsCreateFunction
+  ReconcileFunctionName:
+    Description: Deployed Reconcile Lambda function name
+    Value: !Ref ReconcileFunction
+  StateFunctionName:
+    Description: Deployed State Lambda function name
+    Value: !Ref StateFunction
+  BillsFunctionName:
+    Description: Deployed BillsPay Lambda function name
+    Value: !Ref BillsFunction
+  SweepFunctionName:
+    Description: Deployed SweepConsent Lambda function name
+    Value: !Ref SweepFunction

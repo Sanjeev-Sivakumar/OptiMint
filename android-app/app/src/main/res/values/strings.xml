@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Optimint</string>
+    <string name="watch_action_pay">Pay via optimint</string>
+</resources>
